@@ -1,0 +1,578 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+  <title>NeonDrive — Car Dodge</title>
+  <!-- NO external Supabase SDK — plain fetch() to REST API avoids DataCloneError -->
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&family=Exo+2:wght@400;500;600&display=swap');
+
+    :root {
+      --cyan:     #00e5ff;
+      --pink:     #ff2060;
+      --yellow:   #ffe500;
+      --bg:       #06080f;
+      --panel:    rgba(8,12,30,0.93);
+      --border:   rgba(0,229,255,0.22);
+      --text:     #ddeeff;
+      --muted:    #4a6080;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { height: 100%; overflow: hidden; }
+    body {
+      background: var(--bg);
+      font-family: 'Exo 2', sans-serif;
+      color: var(--text);
+      display: flex; align-items: center; justify-content: center;
+    }
+    body::before {
+      content: '';
+      position: fixed; inset: 0; pointer-events: none; z-index: 0;
+      background:
+        radial-gradient(ellipse 70% 50% at 50% -10%, rgba(0,229,255,0.09) 0%, transparent 65%),
+        radial-gradient(ellipse 55% 40% at 90% 110%, rgba(255,32,96,0.08) 0%, transparent 65%);
+    }
+
+    #canvas { position: fixed; inset: 0; display: none; z-index: 1; }
+
+    #hud {
+      position: fixed; top: 0; left: 0; right: 0;
+      display: none; justify-content: space-between; align-items: center;
+      padding: 10px 18px;
+      background: rgba(6,8,15,0.82); backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border);
+      z-index: 10; font-family: 'Orbitron', monospace;
+    }
+    .hud-cell { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+    .hud-label { font-size: 0.5rem; letter-spacing: 0.2em; color: var(--muted); text-transform: uppercase; }
+    .hud-val   { font-size: 1rem; font-weight: 700; color: var(--cyan); }
+
+    #controls {
+      position: fixed; bottom: 0; left: 0; right: 0;
+      height: 110px; display: none; z-index: 10; pointer-events: none;
+    }
+    .ctrl-btn {
+      pointer-events: all;
+      position: absolute; bottom: 18px;
+      width: 96px; height: 72px;
+      background: rgba(0,229,255,0.07);
+      border: 1.5px solid rgba(0,229,255,0.3);
+      border-radius: 14px; backdrop-filter: blur(8px);
+      color: var(--cyan); font-size: 2rem;
+      display: flex; align-items: center; justify-content: center;
+      cursor: pointer; user-select: none; -webkit-user-select: none;
+      transition: background 0.1s, transform 0.08s; touch-action: none;
+    }
+    .ctrl-btn:active { background: rgba(0,229,255,0.22); transform: scale(0.95); }
+    #btn-left  { left: 18px; }
+    #btn-right { right: 18px; }
+
+    .screen { display: none; position: relative; z-index: 20; width: min(430px, 96vw); animation: fadeUp 0.35s ease both; }
+    .screen.active { display: block; }
+    @keyframes fadeUp { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: translateY(0); } }
+
+    .panel {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 22px;
+      backdrop-filter: blur(22px); -webkit-backdrop-filter: blur(22px);
+      box-shadow: 0 0 50px rgba(0,229,255,0.07), 0 0 100px rgba(255,32,96,0.04), inset 0 1px 0 rgba(255,255,255,0.06);
+      padding: 32px 28px 28px;
+    }
+
+    .game-title {
+      font-family: 'Orbitron', monospace; font-weight: 900;
+      font-size: clamp(2rem, 9vw, 2.8rem);
+      text-align: center; letter-spacing: 0.05em;
+      background: linear-gradient(130deg, var(--cyan) 20%, var(--pink) 100%);
+      -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text;
+      filter: drop-shadow(0 0 18px rgba(0,229,255,0.45));
+      margin-bottom: 4px;
+    }
+    .game-sub {
+      text-align: center; font-size: 0.78rem; letter-spacing: 0.22em;
+      text-transform: uppercase; color: var(--muted); margin-bottom: 26px;
+    }
+    .section-title {
+      font-family: 'Orbitron', monospace; font-size: 0.65rem;
+      letter-spacing: 0.18em; text-transform: uppercase; color: var(--muted); margin-bottom: 8px;
+    }
+    .divider {
+      height: 1px;
+      background: linear-gradient(90deg, transparent, var(--cyan), transparent);
+      opacity: 0.25; margin: 20px 0;
+    }
+
+    .field { margin-bottom: 18px; }
+    .field label { display: block; font-size: 0.72rem; letter-spacing: 0.16em; text-transform: uppercase; color: var(--muted); margin-bottom: 8px; }
+    .field input {
+      width: 100%; background: rgba(0,229,255,0.04);
+      border: 1px solid var(--border); border-radius: 10px;
+      padding: 12px 15px; font-family: 'Exo 2', sans-serif;
+      font-size: 1rem; color: var(--text); outline: none;
+      transition: border-color 0.2s, box-shadow 0.2s;
+    }
+    .field input:focus { border-color: var(--cyan); box-shadow: 0 0 14px rgba(0,229,255,0.18); }
+    .field input::placeholder { color: var(--muted); }
+
+    .btn {
+      display: block; width: 100%; padding: 14px 10px;
+      border: none; border-radius: 12px;
+      font-family: 'Orbitron', monospace; font-size: 0.9rem; font-weight: 700; letter-spacing: 0.1em;
+      cursor: pointer; position: relative; overflow: hidden;
+      transition: transform 0.1s, box-shadow 0.2s;
+    }
+    .btn:active { transform: scale(0.97); }
+    .btn + .btn { margin-top: 10px; }
+    .btn-cyan { background: linear-gradient(135deg, var(--cyan), #007a99); color: #000; box-shadow: 0 0 26px rgba(0,229,255,0.3); animation: pulseCyan 2.5s ease-in-out infinite; }
+    .btn-cyan:hover { animation: none; box-shadow: 0 0 44px rgba(0,229,255,0.6); }
+    .btn-pink { background: linear-gradient(135deg, var(--pink), #7a001e); color: #fff; box-shadow: 0 0 22px rgba(255,32,96,0.28); }
+    .btn-pink:hover { box-shadow: 0 0 38px rgba(255,32,96,0.52); }
+    .btn::after { content: ''; position: absolute; top: -60%; left: -70%; width: 35%; height: 220%; background: rgba(255,255,255,0.14); transform: skewX(-18deg); transition: left 0.5s; }
+    .btn:hover::after { left: 130%; }
+    @keyframes pulseCyan { 0%,100% { box-shadow: 0 0 26px rgba(0,229,255,0.3); } 50% { box-shadow: 0 0 52px rgba(0,229,255,0.68); } }
+
+    .score-banner { text-align: center; padding: 14px 0 8px; }
+    .score-banner .label { font-size: 0.65rem; letter-spacing: 0.2em; text-transform: uppercase; color: var(--muted); }
+    .score-banner .value { font-family: 'Orbitron', monospace; font-size: clamp(2.4rem,11vw,3.2rem); font-weight: 900; color: var(--yellow); filter: drop-shadow(0 0 12px rgba(255,229,0,0.55)); line-height: 1.1; }
+    .score-banner .sub { font-size: 0.8rem; color: var(--muted); margin-top: 4px; }
+
+    .lb-wrap { max-height: 210px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--cyan) transparent; }
+    .lb-wrap::-webkit-scrollbar { width: 3px; }
+    .lb-wrap::-webkit-scrollbar-thumb { background: var(--cyan); border-radius: 3px; }
+    .lb-list { list-style: none; }
+    .lb-list li { display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 8px; font-size: 0.92rem; transition: background 0.15s; }
+    .lb-list li:hover { background: rgba(0,229,255,0.05); }
+    .lb-rank { font-family: 'Orbitron', monospace; font-size: 0.65rem; width: 26px; text-align: center; color: var(--muted); flex-shrink: 0; }
+    .lb-list li:nth-child(1) .lb-rank { color: var(--yellow); }
+    .lb-list li:nth-child(2) .lb-rank { color: #c0c0c0; }
+    .lb-list li:nth-child(3) .lb-rank { color: #cd8032; }
+    .lb-name  { flex: 1; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .lb-score { font-family: 'Orbitron', monospace; font-size: 0.8rem; color: var(--cyan); flex-shrink: 0; }
+    .lb-msg { text-align: center; padding: 16px 0; font-size: 0.85rem; color: var(--muted); }
+    .lb-msg.error { color: var(--pink); }
+  </style>
+</head>
+<body>
+
+<canvas id="canvas"></canvas>
+
+<div id="hud">
+  <div class="hud-cell"><span class="hud-label">Score</span><span class="hud-val" id="h-score">0</span></div>
+  <div class="hud-cell"><span class="hud-label">Speed</span><span class="hud-val" id="h-speed">1.0x</span></div>
+  <div class="hud-cell"><span class="hud-label">Best</span><span class="hud-val"  id="h-best">0</span></div>
+</div>
+
+<div id="controls">
+  <button class="ctrl-btn" id="btn-left"  aria-label="Move left">&#9664;</button>
+  <button class="ctrl-btn" id="btn-right" aria-label="Move right">&#9654;</button>
+</div>
+
+<!-- START SCREEN -->
+<div class="screen active" id="screen-start">
+  <div class="panel">
+    <div class="game-title">NEONDRIVE</div>
+    <div class="game-sub">Survive the infinite highway</div>
+    <div class="field">
+      <label for="inp-name">Driver Callsign</label>
+      <input id="inp-name" type="text" placeholder="Enter your name..." maxlength="18" autocomplete="off" spellcheck="false" />
+    </div>
+    <button class="btn btn-cyan" id="btn-start">&#9654; &nbsp;START ENGINE</button>
+    <div class="divider"></div>
+    <div class="section-title">&#127942; Global Leaderboard</div>
+    <div class="lb-wrap"><ul class="lb-list" id="lb-start"><li><div class="lb-msg">Loading scores...</div></li></ul></div>
+  </div>
+</div>
+
+<!-- GAME OVER SCREEN -->
+<div class="screen" id="screen-over">
+  <div class="panel">
+    <div class="game-title" style="font-size:clamp(1.5rem,7vw,2.2rem)">GAME OVER</div>
+    <div class="game-sub" id="over-name">Driver</div>
+    <div class="score-banner">
+      <div class="label">Final Score</div>
+      <div class="value" id="over-score">0</div>
+      <div class="sub"   id="over-best"></div>
+    </div>
+    <div class="divider"></div>
+    <button class="btn btn-cyan" id="btn-restart">&#8635; &nbsp;PLAY AGAIN</button>
+    <button class="btn btn-pink" id="btn-menu">&#8962; &nbsp;MAIN MENU</button>
+    <div class="divider"></div>
+    <div class="section-title">&#127942; Global Leaderboard</div>
+    <div class="lb-wrap"><ul class="lb-list" id="lb-over"><li><div class="lb-msg">Submitting score...</div></li></ul></div>
+  </div>
+</div>
+
+<script>
+/* ================================================================
+   SUPABASE CONFIGURATION
+   Uses plain fetch() — NO @supabase/supabase-js library.
+   This completely avoids the DataCloneError caused by the SDK.
+================================================================ */
+var SUPA_URL = 'https://wpbkbuzmjkrlnvnpnbeu.supabase.co';
+var SUPA_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6IndwYmtidXptamtybHZudnBuYmV1Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzc0MzkxMTEsImV4cCI6MjA5MzAxNTExMX0.ztZmxwp8fHk1fQZvr2mNb90I9-GGDg4Y2w0SiPRcQy0';
+
+/* ── POST: insert one score row ── */
+function dbInsert(name, score) {
+  console.log('[DB] Inserting:', name, score);
+  return fetch(SUPA_URL + '/rest/v1/leaderboard', {
+    method: 'POST',
+    headers: {
+      'apikey':        SUPA_KEY,
+      'Authorization': 'Bearer ' + SUPA_KEY,
+      'Content-Type':  'application/json',
+      'Prefer':        'return=minimal'
+    },
+    body: JSON.stringify({ player_name: name, score: score })
+  }).then(function(res) {
+    if (!res.ok) return res.text().then(function(t) { throw new Error('Insert ' + res.status + ': ' + t); });
+    console.log('[DB] Insert OK');
+  });
+}
+
+/* ── GET: top 10 scores ── */
+function dbFetch() {
+  console.log('[DB] Fetching leaderboard...');
+  return fetch(
+    SUPA_URL + '/rest/v1/leaderboard?select=player_name,score&order=score.desc&limit=10',
+    {
+      method: 'GET',
+      headers: {
+        'apikey':        SUPA_KEY,
+        'Authorization': 'Bearer ' + SUPA_KEY,
+        'Content-Type':  'application/json'
+      }
+    }
+  ).then(function(res) {
+    if (!res.ok) return res.text().then(function(t) { throw new Error('Fetch ' + res.status + ': ' + t); });
+    return res.json();
+  }).then(function(data) {
+    console.log('[DB] Got rows:', data);
+    return data;
+  });
+}
+
+/* ================================================================
+   LEADERBOARD UI
+================================================================ */
+function lbMsg(listId, msg, isErr) {
+  document.getElementById(listId).innerHTML =
+    '<li><div class="lb-msg' + (isErr ? ' error' : '') + '">' + msg + '</div></li>';
+}
+
+function lbRender(listId, rows) {
+  if (!rows || rows.length === 0) { lbMsg(listId, 'No scores yet - be the first!'); return; }
+  var icons = ['&#127945;','&#129352;','&#129353;'];
+  document.getElementById(listId).innerHTML = rows.map(function(r, i) {
+    return '<li>' +
+      '<span class="lb-rank">' + (icons[i] || '#' + (i+1)) + '</span>' +
+      '<span class="lb-name">'  + esc(r.player_name) + '</span>' +
+      '<span class="lb-score">' + Number(r.score).toLocaleString() + '</span>' +
+      '</li>';
+  }).join('');
+}
+
+function loadLb(listId) {
+  lbMsg(listId, 'Loading scores...');
+  dbFetch().then(function(rows) {
+    lbRender(listId, rows);
+  }).catch(function(err) {
+    console.error('[LB] Load error:', err);
+    lbMsg(listId, '&#9888;&#65039; Failed: ' + esc(err.message), true);
+  });
+}
+
+function submitAndLoad(listId, name, score) {
+  lbMsg(listId, 'Submitting score...');
+  dbInsert(name, score).catch(function(err) {
+    console.error('[LB] Submit error:', err);
+  }).then(function() {
+    loadLb(listId);
+  });
+}
+
+function esc(s) {
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+/* ================================================================
+   GAME ENGINE
+================================================================ */
+var canvas = document.getElementById('canvas');
+var ctx    = canvas.getContext('2d');
+var hud    = document.getElementById('hud');
+var ctrlDiv= document.getElementById('controls');
+
+/* Constants */
+var LANES       = 3;
+var BASE_SPD    = 4.2;
+var SPD_RAMP    = 0.00085;
+var SPAWN_BASE  = 78;
+var SPAWN_MIN   = 28;
+var PW = 38, PH = 72;
+var EW = 36, EH = 68;
+var ECOLS = ['#ff2060','#ff6030','#ffe500','#ff00bb','#ff3333'];
+var LANE_DEB = 13;
+
+/* State */
+var running = false, raf = null;
+var score = 0, best = 0, spd = BASE_SPD, frame = 0, spawnTmr = 0;
+var playerName = 'Driver';
+var roadX, roadW, laneW;
+var enemies = [], sparks = [];
+var player = { lane: 1, x: 0, y: 0, tx: 0 };
+var keys = {};
+var leftHeld = false, rightHeld = false, lastShift = 0;
+
+/* Resize */
+function resize() {
+  canvas.width  = window.innerWidth;
+  canvas.height = window.innerHeight;
+  roadW = Math.min(canvas.width * 0.72, 370);
+  roadX = (canvas.width - roadW) / 2;
+  laneW = roadW / LANES;
+  player.y = canvas.height - PH - 85;
+  snap();
+}
+window.addEventListener('resize', resize);
+
+function snap() {
+  player.x  = lcx(player.lane) - PW/2;
+  player.tx = player.x;
+}
+function lcx(lane) { return roadX + lane * laneW + laneW / 2; }
+
+/* Keyboard */
+document.addEventListener('keydown', function(e) { keys[e.key] = true; });
+document.addEventListener('keyup',   function(e) { keys[e.key] = false; });
+
+/* Touch buttons */
+function addCtrl(id, side) {
+  var el = document.getElementById(id);
+  el.addEventListener('touchstart', function(e) { e.preventDefault(); if (side==='L') leftHeld=true; else rightHeld=true; }, { passive: false });
+  el.addEventListener('touchend',   function(e) { e.preventDefault(); if (side==='L') leftHeld=false; else rightHeld=false; }, { passive: false });
+  el.addEventListener('mousedown',  function()  { if (side==='L') leftHeld=true; else rightHeld=true; });
+  el.addEventListener('mouseup',    function()  { if (side==='L') leftHeld=false; else rightHeld=false; });
+}
+addCtrl('btn-left',  'L');
+addCtrl('btn-right', 'R');
+document.addEventListener('mouseup', function() { leftHeld = false; rightHeld = false; });
+
+function processInput() {
+  if (frame - lastShift < LANE_DEB) return;
+  var goL = keys['ArrowLeft']  || keys['a'] || keys['A'] || leftHeld;
+  var goR = keys['ArrowRight'] || keys['d'] || keys['D'] || rightHeld;
+  if      (goL && player.lane > 0)        { player.lane--; lastShift = frame; }
+  else if (goR && player.lane < LANES-1)  { player.lane++; lastShift = frame; }
+}
+
+/* Collision */
+function hits(ax, ay, aw, ah, bx, by, bw, bh) {
+  var M = 5;
+  return ax+M < bx+bw-M && ax+aw-M > bx+M && ay+M < by+bh-M && ay+ah-M > by+M;
+}
+
+/* Sparks */
+function burst(cx, cy, col) {
+  for (var i = 0; i < 22; i++) {
+    var a = Math.random() * Math.PI * 2, s = 2 + Math.random() * 6;
+    sparks.push({ x:cx, y:cy, vx:Math.cos(a)*s, vy:Math.sin(a)*s, alpha:1, r:3+Math.random()*4, col:col });
+  }
+}
+
+/* Rounded rect path */
+function rrect(x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x+r, y);
+  ctx.lineTo(x+w-r, y); ctx.arcTo(x+w, y, x+w, y+r, r);
+  ctx.lineTo(x+w, y+h-r); ctx.arcTo(x+w, y+h, x+w-r, y+h, r);
+  ctx.lineTo(x+r, y+h); ctx.arcTo(x, y+h, x, y+h-r, r);
+  ctx.lineTo(x, y+r); ctx.arcTo(x, y, x+r, y, r);
+  ctx.closePath();
+}
+
+/* Draw background + road */
+function drawBg() {
+  ctx.fillStyle = '#08090f';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  ctx.fillStyle = '#0d1020';
+  ctx.fillRect(roadX, 0, roadW, canvas.height);
+
+  var KW=8, SH=30, seg=SH*2, off=frame*spd%seg;
+  var n = Math.ceil(canvas.height/seg) + 2;
+  for (var i = 0; i < n; i++) {
+    var y = i * seg - off;
+    ctx.fillStyle = (i%2===0) ? '#ff2060' : '#ffffff'; ctx.fillRect(roadX, y, KW, SH);
+    ctx.fillStyle = (i%2===0) ? '#ffffff' : '#ff2060'; ctx.fillRect(roadX+roadW-KW, y, KW, SH);
+  }
+
+  ctx.fillStyle = '#0d1020';
+  ctx.fillRect(roadX+KW, 0, roadW-KW*2, canvas.height);
+
+  var gL = ctx.createLinearGradient(roadX, 0, roadX+28, 0);
+  gL.addColorStop(0, 'rgba(0,229,255,0.16)'); gL.addColorStop(1, 'transparent');
+  ctx.fillStyle = gL; ctx.fillRect(roadX, 0, 28, canvas.height);
+  var gR = ctx.createLinearGradient(roadX+roadW, 0, roadX+roadW-28, 0);
+  gR.addColorStop(0, 'rgba(0,229,255,0.16)'); gR.addColorStop(1, 'transparent');
+  ctx.fillStyle = gR; ctx.fillRect(roadX+roadW-28, 0, 28, canvas.height);
+
+  ctx.save();
+  ctx.strokeStyle = 'rgba(255,255,255,0.15)'; ctx.lineWidth = 2.5;
+  ctx.setLineDash([34, 20]);
+  for (var l = 1; l < LANES; l++) {
+    ctx.lineDashOffset = -(frame * spd % 54);
+    ctx.beginPath(); ctx.moveTo(roadX+l*laneW, 0); ctx.lineTo(roadX+l*laneW, canvas.height); ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/* Draw a car */
+function drawCar(x, y, w, h, col, isPlayer) {
+  ctx.save();
+  ctx.shadowColor = col; ctx.shadowBlur = isPlayer ? 22 : 14;
+
+  ctx.fillStyle = isPlayer ? '#0e1a3a' : '#1a070d';
+  rrect(x, y, w, h, 7); ctx.fill();
+
+  ctx.fillStyle = col; ctx.globalAlpha = 0.8;
+  rrect(x+4, y+h*0.2, w-8, h*0.44, 4); ctx.fill();
+  ctx.globalAlpha = 1;
+
+  ctx.fillStyle = isPlayer ? 'rgba(0,229,255,0.22)' : 'rgba(255,80,80,0.18)';
+  ctx.fillRect(x+6, y+h*(isPlayer?0.22:0.28), w-12, h*0.16);
+
+  var lc = isPlayer ? '#ffe500' : '#ff2060';
+  ctx.fillStyle = lc; ctx.shadowColor = lc; ctx.shadowBlur = 12;
+  var ly = isPlayer ? y+5 : y+h-13;
+  ctx.fillRect(x+4, ly, 10, 7); ctx.fillRect(x+w-14, ly, 10, 7);
+  ctx.restore();
+}
+
+/* Draw sparks */
+function drawSparks() {
+  sparks.forEach(function(p) {
+    ctx.save(); ctx.globalAlpha = p.alpha;
+    ctx.fillStyle = p.col; ctx.shadowColor = p.col; ctx.shadowBlur = 7;
+    ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI*2); ctx.fill();
+    ctx.restore();
+  });
+}
+
+/* Main game loop */
+function loop() {
+  if (!running) return;
+  frame++;
+  spd += SPD_RAMP;
+
+  processInput();
+  player.tx = lcx(player.lane) - PW/2;
+  player.x += (player.tx - player.x) * 0.18;
+
+  var interval = Math.max(SPAWN_MIN, SPAWN_BASE - (spd - BASE_SPD) * 12);
+  if (++spawnTmr >= interval) {
+    spawnTmr = 0;
+    var lane = Math.floor(Math.random() * LANES);
+    var col  = ECOLS[Math.floor(Math.random() * ECOLS.length)];
+    enemies.push({ lane: lane, x: lcx(lane)-EW/2, y: -EH-10, col: col });
+  }
+
+  enemies.forEach(function(e) { e.x = lcx(e.lane)-EW/2; e.y += spd; });
+  enemies = enemies.filter(function(e) { return e.y < canvas.height + EH + 20; });
+
+  sparks.forEach(function(p) { p.x+=p.vx; p.y+=p.vy; p.vy+=0.18; p.alpha-=0.032; p.r*=0.97; });
+  sparks = sparks.filter(function(p) { return p.alpha > 0.02; });
+
+  /* Collision check */
+  var hit = false;
+  for (var i = 0; i < enemies.length; i++) {
+    if (hits(player.x, player.y, PW, PH, enemies[i].x, enemies[i].y, EW, EH)) {
+      hit = true; break;
+    }
+  }
+
+  if (hit) {
+    burst(player.x+PW/2, player.y+PH/2, '#ff2060');
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+    drawBg();
+    enemies.forEach(function(e) { drawCar(e.x, e.y, EW, EH, e.col, false); });
+    drawCar(player.x, player.y, PW, PH, '#00e5ff', true);
+    drawSparks();
+    endGame();
+    return;
+  }
+
+  score++;
+  if (score > best) best = score;
+
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  drawBg();
+  enemies.forEach(function(e) { drawCar(e.x, e.y, EW, EH, e.col, false); });
+  drawCar(player.x, player.y, PW, PH, '#00e5ff', true);
+  drawSparks();
+
+  document.getElementById('h-score').textContent = score;
+  document.getElementById('h-speed').textContent = spd.toFixed(1) + 'x';
+  document.getElementById('h-best') .textContent = best;
+
+  raf = requestAnimationFrame(loop);
+}
+
+/* ================================================================
+   SCREEN MANAGEMENT
+================================================================ */
+function showScreen(id) {
+  document.querySelectorAll('.screen').forEach(function(s) { s.classList.remove('active'); });
+  if (id) document.getElementById(id).classList.add('active');
+}
+
+function startGame() {
+  playerName = document.getElementById('inp-name').value.trim() || 'Driver';
+  score = 0; spd = BASE_SPD; frame = 0; spawnTmr = 0;
+  enemies = []; sparks = [];
+  player.lane = 1; lastShift = 0;
+  leftHeld = false; rightHeld = false; keys = {};
+
+  showScreen(null);
+  canvas.style.display = 'block';
+  hud.style.display    = 'flex';
+
+  var isTouch = ('ontouchstart' in window) || navigator.maxTouchPoints > 0;
+  ctrlDiv.style.display = isTouch ? 'block' : 'none';
+
+  resize();
+  running = true;
+  raf = requestAnimationFrame(loop);
+}
+
+function endGame() {
+  running = false;
+  cancelAnimationFrame(raf);
+  canvas.style.display  = 'none';
+  hud.style.display     = 'none';
+  ctrlDiv.style.display = 'none';
+
+  document.getElementById('over-name') .textContent = playerName;
+  document.getElementById('over-score').textContent = score.toLocaleString();
+  document.getElementById('over-best') .textContent =
+    (score >= best && best > 0) ? '&#127881; New personal best!' : 'Best: ' + best.toLocaleString();
+
+  showScreen('screen-over');
+  submitAndLoad('lb-over', playerName, score);
+}
+
+/* Button handlers */
+document.getElementById('btn-start')  .addEventListener('click', startGame);
+document.getElementById('inp-name')   .addEventListener('keydown', function(e) { if (e.key==='Enter') startGame(); });
+document.getElementById('btn-restart').addEventListener('click', function() { showScreen(null); startGame(); });
+document.getElementById('btn-menu')   .addEventListener('click', function() { showScreen('screen-start'); loadLb('lb-start'); });
+
+/* Boot */
+resize();
+showScreen('screen-start');
+loadLb('lb-start');
+</script>
+</body>
+</html>
